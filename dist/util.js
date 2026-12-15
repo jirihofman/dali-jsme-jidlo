@@ -1,18 +1,24 @@
+let file = null;
+let fileMetadata = [];
+let importStatus = { status: 'idle' };
+
+// A newer import, demo, or clear action invalidates pending file reads.
+let importGeneration = 0;
+
 function onLoadDemoData() {
 	++importGeneration;
-	$("#import-status").text('');
-	$("#file").val(null);
-	fileList = [demoData];
-	fileMetadata = [{
-		name: 'Demo Data',
-		minDate: '2024-12-24',
-		maxDate: '2024-12-27',
-		orderCount: demoData.orders.length
-	}];
-	renderAll(combineData(fileList));
-	file = combineData(fileList);
+	$('#file').val('');
+	displayFiles([{ data: demoData, metadata: describeFile('Demo Data', demoData.orders) }], [], 'demo');
+}
+
+function clearAllFiles() {
+	++importGeneration;
+	file = null;
+	fileMetadata = [];
+	$('#file').val('');
+	renderAll({ profile: {}, addresses: [], orders: [] });
 	renderProfileFiles();
-	$('#file').attr("data-title", filePlaceholder + '\nZobrazuji demo data');
+	setImportStatus({ status: 'idle' });
 }
 
 function extractDateString(createdAt) {
@@ -27,9 +33,6 @@ function extractDateString(createdAt) {
 	// Return first 10 chars for normal format (YYYY-MM-DD)
 	return createdAt.substring(0, 10);
 }
-
-// A newer import, demo, or clear action invalidates pending file reads.
-let importGeneration = 0;
 
 function validateImport(data) {
 	const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -48,7 +51,10 @@ function validateImport(data) {
 		const date = extractDateString(order.created_at);
 		if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) fail('created_at');
 		if (typeof order.restaurant_name !== 'string') fail('restaurant_name');
-		if (!object(order.cart) || !Number.isFinite(order.cart.total) || !Array.isArray(order.cart.items)) fail('cart');
+		if (!object(order.cart) || !Number.isFinite(order.cart.total)) fail('cart');
+		// Some 2025 exports have totals but no item details.
+		if (order.cart.items == null) return;
+		if (!Array.isArray(order.cart.items)) fail('cart.items');
 		order.cart.items.forEach((item, itemIndex) => {
 			if (!object(item) || typeof item.name !== 'string' || !Number.isFinite(item.quantity) || !Number.isFinite(item.price)) fail('cart.items[' + itemIndex + ']');
 		});
@@ -56,72 +62,126 @@ function validateImport(data) {
 	return data;
 }
 
+function getDateRange(orders) {
+	let minDate = null;
+	let maxDate = null;
+	for (const order of orders) {
+		const date = extractDateString(order.created_at);
+		if (!minDate || date < minDate) minDate = date;
+		if (!maxDate || date > maxDate) maxDate = date;
+	}
+	return { minDate, maxDate };
+}
+
+function describeFile(name, orders) {
+	return { name, ...getDateRange(orders), orderCount: orders.length };
+}
+
+async function readExport(source, index) {
+	const name = typeof source?.name === 'string' ? source.name : 'JSON ' + (index + 1);
+	let content;
+	try {
+		content = typeof source?.text === 'function' ? await source.text() : source?.content;
+	} catch {
+		return { error: { name, message: 'Soubor nelze přečíst.' } };
+	}
+	if (typeof content !== 'string') return { error: { name, message: 'Obsah musí být JSON text.' } };
+	try {
+		const data = validateImport(JSON.parse(content));
+		return { data, metadata: describeFile(name, data.orders) };
+	} catch (error) {
+		const message = error instanceof SyntaxError ? 'Neplatný JSON.' : error.message;
+		return { error: { name, message } };
+	}
+}
+
 // Both the file picker and WebMCP pass named JSON strings through this path.
 async function importJsonFiles(sources) {
-	if (!Array.isArray(sources) || !sources.length) return { status: 'error', errors: [{ message: 'Vyberte alespoň jeden soubor.' }] };
 	const generation = ++importGeneration;
-	const results = await Promise.all(sources.map(async (source, index) => {
-		const name = typeof source?.name === 'string' ? source.name : 'JSON ' + (index + 1);
-		try {
-			const content = typeof source?.text === 'function' ? await source.text() : source?.content;
-			if (typeof content !== 'string') throw new Error('Obsah musí být JSON text.');
-			let data;
-			try { data = JSON.parse(content); } catch { throw new Error('Neplatný JSON.'); }
-			validateImport(data);
-			const dates = data.orders.map(o => extractDateString(o.created_at)).sort();
-			return { data, metadata: { name, minDate: dates[0] || null, maxDate: dates[dates.length - 1] || null, orderCount: data.orders.length } };
-		} catch (error) {
-			return { error: { name, message: error.message } };
-		}
-	}));
+	if (!Array.isArray(sources) || !sources.length) {
+		return setImportStatus({ status: 'error', errors: [{ message: 'Vyberte alespoň jeden soubor.' }] });
+	}
+	setImportStatus({ status: 'loading' });
+	const results = await Promise.all(sources.map(readExport));
 	if (generation !== importGeneration) return { status: 'cancelled' };
+
 	const accepted = results.filter(result => !result.error);
 	const errors = results.filter(result => result.error).map(result => result.error);
-	if (accepted.length) {
-		fileList = accepted.map(result => result.data);
-		fileMetadata = accepted.map(result => result.metadata);
-		file = combineData(fileList);
-		$('.ch-month').removeClass('border-active opacity-50');
-		renderAll(file);
-		renderProfileFiles();
+	if (!accepted.length) {
+		return setImportStatus({ status: 'error', fileCount: 0, orderCount: 0, minDate: null, maxDate: null, errors });
 	}
-	const summary = {
-		status: accepted.length ? (errors.length ? 'partial' : 'success') : 'error',
-		fileCount: accepted.length,
-		orderCount: accepted.reduce((sum, result) => sum + result.metadata.orderCount, 0),
-		minDate: accepted.map(r => r.metadata.minDate).filter(Boolean).sort()[0] || null,
-		maxDate: accepted.map(r => r.metadata.maxDate).filter(Boolean).sort().pop() || null,
-		errors
-	};
-	$('#import-status').text((accepted.length ? 'Načteno souborů: ' + summary.fileCount + ', objednávek: ' + summary.orderCount + '.' : 'Data nebyla změněna.') + (errors.length ? ' ' + errors.map(e => e.name + ': ' + e.message).join(' ') : ''));
-	return summary;
+	return displayFiles(accepted, errors, errors.length ? 'partial' : 'success');
 }
 
 async function onFileChange(event) {
 	const files = Array.from(event.target.files);
+	// Selecting the same file again should start a fresh import.
+	event.target.value = '';
 	if (files.length) await importJsonFiles(files);
 }
 
-async function registerImportTool() {
-	if (typeof document.modelContext?.registerTool !== 'function') return;
-	try {
-		await document.modelContext.registerTool({
-			name: 'import_foodora_json',
-			description: 'Import user-provided Foodora/DameJidlo JSON exports into this page. Replaces currently displayed data with valid files from this batch; invalid files are reported and skipped. No local path access or server upload. Returns counts, date range and errors, not profile data.',
-			inputSchema: {
-				type: 'object', additionalProperties: false, required: ['files'],
-				properties: { files: { type: 'array', minItems: 1, items: {
-					type: 'object', additionalProperties: false, required: ['name', 'content'],
-					properties: { name: { type: 'string' }, content: { type: 'string', description: 'JSON export text containing profile, orders and optional addresses.' } }
-				} } }
-			},
-			annotations: { readOnlyHint: false, untrustedContentHint: true },
-			execute: async (input) => importJsonFiles(input?.files)
-		});
-	} catch {
-		// Registration must never prevent ordinary file imports.
-		console.warn('WebMCP import tool could not be registered.');
+function displayFiles(accepted, errors, status) {
+	fileMetadata = accepted.map(result => result.metadata);
+	file = combineData(accepted.map(result => result.data));
+	renderAll(file);
+	renderProfileFiles();
+
+	const ranges = fileMetadata.filter(meta => meta.minDate).sort((a, b) => a.minDate.localeCompare(b.minDate));
+	const overlappingDates = ranges.some((range, i) => i > 0 && range.minDate <= ranges[i - 1].maxDate);
+	const rawCount = fileMetadata.reduce((sum, meta) => sum + meta.orderCount, 0);
+	return setImportStatus({
+		status, fileCount: accepted.length, orderCount: file.orders.length,
+		...getDateRange(file.orders),
+		duplicateCount: rawCount - file.orders.length,
+		missingItemsCount: file.orders.filter(order => order.cart.items == null).length,
+		overlappingDates, errors
+	});
+}
+
+function importMessage(result) {
+	const messages = [];
+	switch (result.status) {
+		case 'idle': return '';
+		case 'loading': return 'Načítám soubory…';
+		case 'demo': return 'Zobrazuji ukázková data.';
+		case 'error': messages.push('Data nebyla změněna.'); break;
+		default: messages.push(`Načteno souborů: ${result.fileCount}, objednávek: ${result.orderCount}.`);
 	}
+	if (result.duplicateCount) messages.push(`Vynechané duplicity: ${result.duplicateCount}.`);
+	if (result.overlappingDates) messages.push('Období exportů se překrývají. Zkontrolujte možné duplicity.');
+	if (result.missingItemsCount) messages.push(`Objednávky bez seznamu jídel: ${result.missingItemsCount}. Jejich cena je započítána.`);
+	for (const error of result.errors) messages.push(error.name ? error.name + ': ' + error.message : error.message);
+	return messages.join('\n');
+}
+
+function getOrderSummary() {
+	const { status, orderCount, minDate, maxDate } = importStatus;
+	if (!['success', 'partial', 'demo'].includes(status)) return { status };
+	return {
+		status, orderCount, ...getCosts(file.orders),
+		dateRange: { from: minDate, to: maxDate }
+	};
+}
+
+function setImportStatus(result) {
+	importStatus = result;
+	const summary = getOrderSummary();
+	// Clear fields from the previous result, including when a failed import keeps the old view.
+	$('#import-status').attr({
+		'data-state': result.status,
+		'data-file-count': result.fileCount ?? null,
+		'data-order-count': summary.orderCount ?? null,
+		'data-min-date': result.minDate ?? null,
+		'data-max-date': result.maxDate ?? null,
+		'data-duplicate-count': result.duplicateCount ?? null,
+		'data-missing-items-count': result.missingItemsCount ?? null,
+		'data-overlapping-dates': result.overlappingDates ?? null,
+		'data-error-count': result.errors?.length ?? null,
+		'data-total-spent': summary.totalSpent ?? null,
+		'data-average-order': summary.averageOrder ?? null,
+		'data-currency': summary.currency ?? null
+	}).text(importMessage(result));
+	return result;
 }
 
 function renderAll(file) {
@@ -133,33 +193,51 @@ function renderAll(file) {
 	$("#heatmap").CalendarHeatmap("updateDates", getCalendarData(file.orders));
 }
 
-function combineData(fileList) {
-	if (fileList.length === 0) {
-		return { profile: {}, addresses: [], orders: [] };
+// Swedish formatting matches the YYYY-MM-DD HH:mm:ss used in the Czech export.
+const pragueTime = new Intl.DateTimeFormat('sv-SE', {
+	timeZone: 'Europe/Prague', dateStyle: 'short', timeStyle: 'medium'
+});
+
+function orderKey(account, order) {
+	const id = order.order_id ?? order.id;
+	if (typeof id === 'number' || (typeof id === 'string' && id)) return JSON.stringify([account, 'id', id]);
+
+	// Match the two Foodora time formats and legacy Dáme jídlo UTC timestamps.
+	// Only the matching key is converted. Displayed dates come from the export.
+	let timestamp = order.created_at.replace(/^date:"([^"]+)"\s+timezone:"([^"]+)"$/, '$1 ($2)');
+	if (!/\d{2}:\d{2}:\d{2}/.test(timestamp)) return JSON.stringify([account, 'exact', order]);
+	if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timestamp)) {
+		const utc = Date.parse(timestamp.replace(' ', 'T') + 'Z');
+		if (Number.isFinite(utc)) timestamp = pragueTime.format(utc) + ' (Europe/Prague)';
 	}
+	return JSON.stringify([account, timestamp, order.restaurant_name, order.cart.total]);
+}
 
-	if (fileList.length === 1) {
-		return fileList[0];
-	}
-
-	// Use first file's profile and addresses as base
-	const combined = {
-		profile: fileList[0].profile || {},
-		addresses: fileList[0].addresses || [],
-		orders: []
-	};
-
-	// Combine all orders from all files
-	fileList.forEach(file => {
-		if (file.orders && Array.isArray(file.orders)) {
-			combined.orders = combined.orders.concat(file.orders);
+function combineData(files) {
+	if (files.length === 1) return files[0];
+	const orders = [];
+	const positions = new Map();
+	for (const { profile, orders: batch } of files) {
+		const account = profile.email?.trim().toLowerCase() || profile.phone || [profile.first_name, profile.last_name];
+		// Match occurrences across exports, preserving repeated orders within the same export.
+		const occurrences = new Map();
+		for (const order of batch) {
+			const key = orderKey(account, order);
+			const occurrence = occurrences.get(key) || 0;
+			occurrences.set(key, occurrence + 1);
+			if (!positions.has(key)) positions.set(key, []);
+			const matches = positions.get(key);
+			const position = matches[occurrence];
+			if (position === undefined) {
+				matches.push(orders.length);
+				orders.push(order);
+			} else if (orders[position].cart.items == null && order.cart.items != null) {
+				orders[position] = order;
+			}
 		}
-	});
-
-	// Sort all orders by date
-	combined.orders.sort((a, b) => extractDateString(a.created_at).localeCompare(extractDateString(b.created_at)));
-
-	return combined;
+	}
+	orders.sort((a, b) => extractDateString(a.created_at).localeCompare(extractDateString(b.created_at)));
+	return { profile: files[0].profile, addresses: files[0].addresses || [], orders };
 }
 
 function renderProfileFiles() {
@@ -171,13 +249,8 @@ function renderProfileFiles() {
 		</div>`;
 	}).join('');
 
-	if (fileMetadata.length > 0) {
-		$('#files-list').html(filesHtml);
-		$('#loaded-files-container').show();
-		$('#file').attr("data-title", filePlaceholder + '\nNahraných souborů: ' + fileMetadata.length);
-	} else {
-		$('#loaded-files-container').hide();
-	}
+	$('#files-list').html(filesHtml);
+	$('#loaded-files-container').prop('hidden', !fileMetadata.length);
 }
 
 function renderProfile(profile = {}) {
@@ -199,15 +272,17 @@ function renderAddresses(addresses = []) {
 	$('#profile-addresses').html(text.join('<br>'));
 }
 
-function renderCosts(orders = []) {
-	if (!orders || !orders.length) {
-		$('#costs .data').text('N/A');
-		return;
-	}
+function getCosts(orders) {
+	const cents = orders.reduce((sum, order) => sum + Math.round(order.cart.total * 100), 0);
+	const totalSpent = cents / 100;
+	const averageOrder = orders.length ? Math.trunc(totalSpent / orders.length) : null;
+	return { totalSpent, averageOrder, currency: 'CZK' };
+}
 
-	const total = getTotalCost(orders);
-	$('#costs-total').text(total.toLocaleString('cz') + ' Kč');
-	$('#costs-avg').text(parseInt(total / orders.length).toLocaleString('cz') + ' Kč');
+function renderCosts(orders = []) {
+	const { totalSpent, averageOrder } = getCosts(orders);
+	$('#costs-total').text(totalSpent.toLocaleString('cs-CZ') + ' Kč');
+	$('#costs-avg').text(averageOrder === null ? '—' : averageOrder.toLocaleString('cs-CZ') + ' Kč');
 	$('#orders-total').text(orders.length);
 }
 
@@ -260,7 +335,7 @@ const mealNamesToBeMerged = {
 };
 
 function getMealsByName(orders) {
-	const meals = _.flatMap(orders, order => order.cart.items);
+	const meals = _.flatMap(orders, order => order.cart.items ?? []);
 	const grouped = Object.create(null);
 
 	meals.forEach(meal => {
@@ -295,12 +370,6 @@ function getMealsByName(orders) {
 		.slice(0, 20); // Only top 20 most ordered
 
 	return mealCountsArray;
-}
-
-function getTotalCost(orders) {
-	return orders.reduce((sum, order) => {
-		return sum + order.cart.total;
-	}, 0);	
 }
 
 function getCalendarData(orders) {

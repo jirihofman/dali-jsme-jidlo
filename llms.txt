@@ -1,0 +1,29 @@
+# Dali jsme jídlo
+
+> Explore Czech Foodora and Dáme jídlo JSON exports in the browser. The page processes the export in memory. Reloading the page or choosing Vymazat clears it.
+
+## Import a local file
+
+1. Open [Foodora account](https://www.foodora.cz/account) and sign in. Under Osobní údaje choose Stáhnout JSON. Wait for the download to finish.
+2. Return to [Dali jsme jídlo](https://jirihofman.github.io/dali-jsme-jidlo/). Use input[type=file]#file or the Nahrát JSON soubory z disku button. Select the latest completed mydata.json download. Its name may include a number in parentheses.
+3. For multiple exports, select all files in one operation. Each successful batch replaces the previous view. The first valid file supplies the displayed profile.
+4. Wait for #import-status to reach data-state="success", "partial" or "error" after selection. The initial zero counters do not indicate completion.
+
+## Verify the result
+
+- idle, loading and demo indicate no completed personal import. A superseded import call returns cancelled.
+- success means all files loaded. partial means some files failed. Check the status text and data-error-count. On error the previous dashboard remains visible.
+- Read data-file-count, data-order-count, data-min-date, data-max-date, data-total-spent, data-currency and data-average-order on #import-status. Totals cover the whole batch, even when the dashboard is filtered by month. Dates and the average are absent for an empty batch.
+- Check data-overlapping-dates and data-duplicate-count. Matching orders across files count once. Changed timestamps, restaurants or prices can leave duplicates. Use the latest complete export when available.
+- data-missing-items-count counts orders included in spending without a meal list.
+
+## Optional WebMCP tools
+
+- get_import_instructions({}) returns the account URL and download steps.
+- get_import_status({}) returns the latest attempt's state, counts, date coverage and validation messages.
+- get_order_summary({}) returns status, orderCount, totalSpent, currency (CZK), averageOrder (whole crowns, truncated) and dateRange (from, to). Empty batches have null dates and average. Only status is returned while idle, loading or after an error.
+- import_foodora_json({"files":[{"name":"example.json","content":"{\"profile\":{},\"orders\":[]}"}]}) accepts JSON text already provided to the agent. Use the file picker for local paths. The importer reports per-file errors with filenames. The read-only tools omit filenames, contact details, addresses and raw orders.
+
+## Supported JSON
+
+Each export needs a profile object and an orders array. Addresses are optional. Each order needs created_at, restaurant_name and a numeric cart.total. If present, cart.items must be an array of objects with string name and numeric quantity and price. Missing or null items are supported.
