@@ -17,15 +17,13 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-table/1.10.1/bootstrap-table.min.js"></script>
     <script src="dist/jquery.CalendarHeatmap.js"></script>
     <script src="dist/util.js"></script>
+    <script src="dist/agent-tools.js"></script>
 
+    <link rel="help" type="text/plain" href="llms.txt" hreflang="en">
     <title>Dali jsme jídlo</title>
 
     <script type="text/javascript">
 
-        let file = null;
-        let fileList = [];
-        let fileMetadata = [];
-        const filePlaceholder = 'Přesuňte sem datové soubory \npro automatické načtení';
         const calendarOptions = {
             onMonthLabelClick,
             title: "Přehled za poslední rok",
@@ -44,29 +42,13 @@
             console.log("Calendar prepared")
             console.log("Adding handlers ...")
             $('#file').on('change', onFileChange);
-            $('#file').attr('data-title', filePlaceholder);
             document.getElementById('loadDemoData').addEventListener('click', onLoadDemoData);
-            registerImportTool();
+            document.getElementById('clearFiles').addEventListener('click', clearAllFiles);
+            const registration = registerAgentTools();
+            document.modelContext?.waitForToolsUntil?.(registration);
             console.log("Handlers added")
             console.groupEnd()
         });
-
-        function clearAllFiles() {
-            ++importGeneration;
-            file = null;
-            $('#import-status').text('');
-            document.getElementById('file').value = '';
-            fileList = [];
-            fileMetadata = [];
-            $('#loaded-files-container').hide();
-            $('#file').attr('data-title', filePlaceholder);
-            renderTables([]);
-            renderProfile({});
-            renderAddresses([]);
-            renderCosts([]);
-            $("#heatmap").CalendarHeatmap([], calendarOptions);
-        }
-
     </script>
 
     <!-- Global site tag (gtag.js) - Google Analytics -->
@@ -91,7 +73,7 @@
                 <div class='container-fluid'>
                     <a class='navbar-brand' href='#' id="header-brand">Dali jsme jídlo.</a>
 
-                    <button class='navbar-toggler' data-bs-toggle="modal" data-bs-target="#how-to-get-profile-file">?</button>
+                    <button class='navbar-toggler' data-bs-toggle="modal" data-bs-target="#how-to-get-profile-file" aria-label="Jak získat data z foodory?">?</button>
                     <button class='navbar-toggler' type='button' data-bs-toggle='collapse'
                         data-bs-target='#navbarSupportedContent' aria-controls='navbarSupportedContent'
                         aria-expanded='false' aria-label='Toggle navigation'>
@@ -120,26 +102,18 @@
                 <div class="modal-dialog">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="how-to-get-profile-file-label">Jak získat data z damejidlo.cz?
+                            <h5 class="modal-title" id="how-to-get-profile-file-label">Jak získat data z foodory?
                             </h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
                             <ol>
-                                <li>Přihlásit se na <a href="https://damejidlo.cz" target="_blank">damejidlo.cz</a></li>
-                                <li>
-                                    Přejít do profilu.<br>
-                                    <img src="img/step1.png" alt="Krok 1 - přihlásit se" width="250px">
-                                </li>
-                                <li>
-                                    Stáhnout JSON soubor<br>
-                                    <img src="img/step2.png" alt="Krok 2 - Stáhnout JSON v profilu" width="400px">
-                                </li>
-                                <li>
-                                    Nahrát JSON do apliakce <b>Dali jsme jídlo</b><br>
-                                    <img src="img/step3.png" alt="Krok 3 - Nahrát JSON soubor" width="400px">
-                                </li>
+                                <li>Otevřete <a href="https://www.foodora.cz/account" target="_blank" rel="noreferrer">svůj profil na foodora.cz</a> a přihlaste se.</li>
+                                <li>V části <strong>Osobní údaje</strong> zvolte <strong>Stáhnout JSON</strong> a počkejte na dokončení stahování.</li>
+                                <li>Vraťte se sem a vyberte nejnovější soubor <code>mydata.json</code>. Prohlížeč může k názvu přidat číslo v závorce.</li>
                             </ol>
+                            <p>Chcete-li spojit více exportů, vyberte je najednou. Nový import nahradí předchozí přehled.</p>
+                            <p class="mb-0">Některé exporty z roku 2025 neobsahují jednotlivá jídla. Do počtu objednávek a útraty je započítáme i tak.</p>
                         </div>
                     </div>
                 </div>
@@ -155,8 +129,8 @@
                         </div>
                         <div class="modal-body">
                             <p>
-                                Tato aplikace, <b>Dali jsme jídlo</b>, slouží pro rychlé zobrazení dat ze serveru
-                                damejidlo.cz. Snadno a rychle zjistíte:
+                                <b>Dali jsme jídlo</b> zobrazuje data z foodora.cz (dříve Dáme jídlo). Snadno a rychle zjistíte:
+                            </p>
                             <ul>
                                 <li>
                                     celkovou utracenou částku
@@ -168,12 +142,13 @@
                                     nejoblíbenější restaurace a jídla
                                 </li>
                             </ul>
-                            Přehledně jsou zobrazeny objednávky za poslední rok.
+                            <p>Kalendář zobrazuje objednávky za poslední rok.</p>
+                            <p>
+                                <b>Dali jsme jídlo</b> je nezávislá aplikace. Obsah exportu zpracovává pouze
+                                v paměti prohlížeče. Po obnovení stránky je třeba soubor vybrat znovu.
                             </p>
                             <p>
-                                <b>Dali jsme jídlo</b> nemá nic společného se serverem damejidlo.cz. Obsah souboru je
-                                zpracován přímo ve Vašem prohlížeči. Žádná data nejsou odeslána na náš server, ani je
-                                zde neukládáme. Nezpracováváme ani žádná jiná Vaše data.
+                                <a href="llms.txt" target="_blank" rel="noreferrer" lang="en" hreflang="en">Instructions for AI agents</a>
                             </p>
                             <table>
                                 <tbody>
@@ -205,18 +180,30 @@
                         <div class="container py-1">
                             <div class="row d-flex justify-content-center align-items-center">
                                 <div class="col-sm-12 col-xl-6">
-                                    <button type="button" class="btn btn-primary btn-block"
-                                        onclick="document.getElementById('file').click()">Nahrát JSON soubory z
-                                        disku</button>
-                                    <button class="btn btn-info col-sm-2" id="loadDemoData"
-                                        title="Zobrazí data demo profilu. Není nutné nahrávat soubor.">Demo</button>
-                                    <button class="btn btn-secondary col-sm-2" id="clearFiles"
-                                        title="Smazat všechny nahraté soubory." onclick="clearAllFiles()">Vymazat</button>
-                                    <div class="form-group inputDnD">
-                                        <input type="file" class="form-control-file text-primary font-weight-bold"
-                                            id="file" accept=".json,application/json" multiple>
-                                        <p id="import-status" role="status" aria-live="polite" class="mt-2"></p>
+                                    <p class="mt-3 mb-2" id="import-instructions">
+                                        V <a id="foodora-account" href="https://www.foodora.cz/account" target="_blank" rel="noreferrer">profilu na foodora.cz</a>
+                                        přejděte na <strong>Osobní údaje</strong>, zvolte <strong>Stáhnout JSON</strong>
+                                        a zde vyberte stažený soubor.
+                                    </p>
+                                    <p class="small text-muted mb-3" id="import-privacy">
+                                        Obsah souboru zůstává v prohlížeči. Na server se neodesílá.
+                                    </p>
+                                    <div class="import-actions d-flex flex-wrap gap-2">
+                                        <button type="button" class="btn btn-primary"
+                                            onclick="document.getElementById('file').click()">Nahrát JSON soubory z disku</button>
+                                        <button class="btn btn-info" id="loadDemoData"
+                                            title="Zobrazí data demo profilu. Není nutné nahrávat soubor.">Demo</button>
+                                        <button class="btn btn-secondary" id="clearFiles"
+                                            title="Vymazat načtená data z prohlížeče.">Vymazat</button>
                                     </div>
+                                    <label class="inputDnD mt-2" for="file">
+                                        Přetáhněte sem soubory JSON
+                                        <input type="file" id="file" accept=".json,application/json" multiple
+                                            aria-label="Nahrát JSON soubory z foodory"
+                                            aria-describedby="import-instructions import-privacy">
+                                    </label>
+                                    <output id="import-status" role="status" aria-live="polite" aria-atomic="true"
+                                        data-state="idle" class="d-block mt-2 text-break"></output>
                                 </div>
                             </div>
                         </div>
@@ -224,10 +211,10 @@
                         <div class="container py-1">
                             <div class="row d-flex justify-content-center align-items-center">
                                 <div class="col-md-12 col-xl-6">
-                                    <div class="card" style="border-radius: 15px;" id="loaded-files-container">
+                                    <div class="card" style="border-radius: 15px;" id="loaded-files-container" hidden>
                                         <div class="card-body">
                                             <h5 class="card-title">Nahrané soubory:</h5>
-                                            <div id="files-list"></div>
+                                            <div id="files-list" class="text-break"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -340,10 +327,6 @@
                 </div>
             </section>
         </main>
-        <div class="alert alert-warning m-3" role="alert" style="border-radius: 15px;">
-            <strong>⚠️ Upozornění:</strong> JSON soubory exportované z foodora.cz po nějaký čas v roce 2025 neobsahovaly
-            'items', tj. neuvidíte, co jste si objednali.
-        </div>
 
     </div>
 </body>
